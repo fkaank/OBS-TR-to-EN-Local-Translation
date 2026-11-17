@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamTranslation – OBS Subtitle Overlay</title>
+<style>
+  :root { --font-size: 54px; --line-height: 1.22; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent !important; }
+  body { color: white; font-family: Arial, Helvetica, sans-serif; }
+  #stage { box-sizing: border-box; width: 100%; height: 100%; padding: 4% 5%;
+           display: flex; justify-content: center; align-items: flex-end;
+           pointer-events: none; }
+  #stage.top { align-items: flex-start; }
+  #stage.center { align-items: center; }
+  #subtitles { box-sizing: border-box; max-width: 100%; width: max-content; opacity: 0;
+      text-align: center; padding: 14px 24px; border-radius: 18px;
+      background: rgba(0, 0, 0, .58); overflow-wrap: anywhere;
+      box-shadow: 0 3px 12px rgba(0,0,0,.18); transition: opacity .18s ease; }
+  #subtitles.visible { opacity: 1; }
+  #translated { font-size: var(--font-size); font-weight: 800;
+      line-height: var(--line-height); text-shadow: 0 2px 5px rgba(0,0,0,.8); }
+  #original { display: none; font-size: calc(var(--font-size) * .52);
+      font-weight: 500; opacity: .9; margin-top: 8px; line-height: 1.25; }
+  #subtitles.bilingual #original { display: block; }
+  #subtitles.no-box { padding: 6px 12px; background: transparent; box-shadow: none; }
+  #status { position: absolute; left: 16px; top: 12px; font: 14px monospace;
+      color: white; background: rgba(0,0,0,.6); padding: 4px 8px; display: none; }
+</style>
+</head>
+<body>
+<div id="stage" aria-live="polite">
+  <div id="subtitles">
+    <div id="translated"></div>
+    <div id="original" lang="tr"></div>
+  </div>
+</div>
+<div id="status"></div>
+<script>
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  const stage = document.getElementById('stage');
+  const subtitles = document.getElementById('subtitles');
+  const english = document.getElementById('translated');
+  const turkish = document.getElementById('original');
+  const status = document.getElementById('status');
+  const clamp = (v, lo, hi) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo;
+  const size = clamp(Number(params.get('size') || 54), 18, 120);
+  const duration = clamp(Number(params.get('duration') || 6), 1, 30) * 1000;
+  const pos = params.get('position');
+  stage.classList.add(['top', 'center'].includes(pos) ? pos : 'bottom');
+  if (params.get('original') === '1') subtitles.classList.add('bilingual');
+  if (params.get('box') === '0') subtitles.classList.add('no-box');
+  document.documentElement.style.setProperty('--font-size', size + 'px');
+  const debug = params.get('debug') === '1';
+  if (debug) status.style.display = 'block';
+  const setStatus = s => { if (debug) status.textContent = s; };
+  let dismissTimer = null;
+  const hide = () => {
+    subtitles.classList.remove('visible');
+    // Erase old text after fade-out so a restored OBS source cannot flash it.
+    window.setTimeout(() => {
+      if (!subtitles.classList.contains('visible')) {
+        english.textContent = '';
+        turkish.textContent = '';
+      }
+    }, 220);
+  };
+  const display = payload => {
+    window.clearTimeout(dismissTimer);
+    const record = payload && payload.record;
+    const ageMs = Math.max(0, Number(payload && payload.age_ms) || 0);
+    const remaining = duration - ageMs;
+    if (!record || !record.translated || remaining <= 0) { hide(); return; }
+    // Never interpolate transcribed speech into HTML.
+    english.textContent = String(record.translated);
+    turkish.textContent = String(record.original || '');
+    subtitles.classList.add('visible');
+    dismissTimer = window.setTimeout(hide, remaining);
+  };
+  const events = new EventSource('/events');
+  events.addEventListener('open', () => setStatus('Connected'));
+  events.addEventListener('sync', e => {
+    try { display(JSON.parse(e.data)); } catch (err) { setStatus('Invalid sync event'); }
+  });
+  events.addEventListener('subtitle', e => {
+    try { display(JSON.parse(e.data)); } catch (err) { setStatus('Invalid subtitle event'); }
+  });
+  events.onerror = () => setStatus('Reconnecting to local subtitle server ...');
+})();
+</script>
+</body>
+</html>
