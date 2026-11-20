@@ -47,7 +47,26 @@ class SpeechRecognizer:
             no_speech_threshold=0.6,
         )
         # faster-whisper yields lazily; inference happens when iterating here.
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        # Only suppress exact standalone known hallucination captions. No new
+        # confidence/no-speech heuristics are applied in this patch.
+        from .hallucinations import is_blacklisted_caption
+
+        accepted = []
+        for segment in segments:
+            caption = segment.text.strip()
+            if not caption:
+                continue
+            if is_blacklisted_caption(caption):
+                print(f"ASR blacklist suppressed: {caption!r}", flush=True)
+                continue
+            accepted.append(caption)
+
+        result = " ".join(accepted).strip()
+        # Whisper may split a credit over two segments, e.g. "Alt yazı" + "MK".
+        if is_blacklisted_caption(result):
+            print(f"ASR blacklist suppressed: {result!r}", flush=True)
+            return ""
+        return result
 
 
 class Translator:

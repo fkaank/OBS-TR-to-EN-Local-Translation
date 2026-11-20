@@ -3,36 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StreamTranslation – OBS Subtitle Overlay</title>
+<title>StreamTranslation - Bilingual OBS Overlay</title>
 <style>
-  :root { --font-size: 54px; --line-height: 1.22; }
-  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent !important; }
-  body { color: white; font-family: Arial, Helvetica, sans-serif; }
-  #stage { box-sizing: border-box; width: 100%; height: 100%; padding: 4% 5%;
-           display: flex; justify-content: center; align-items: flex-end;
-           pointer-events: none; }
+  :root {
+    --en-size: 56px;
+    --tr-size: 34px;
+    --en-color: #ffffff;
+    --tr-color: #ffd166;
+    --en-family: "Arial Black", "Segoe UI", Arial, sans-serif;
+    --tr-family: Georgia, "Times New Roman", serif;
+  }
+  html, body { width: 100%; height: 100%; margin: 0; background: transparent !important; overflow: hidden; }
+  body { color: #fff; }
+  #stage { box-sizing: border-box; display: flex; width: 100%; height: 100%;
+    padding: 3.5% 5%; justify-content: center; align-items: flex-end; pointer-events: none; }
   #stage.top { align-items: flex-start; }
   #stage.center { align-items: center; }
-  #subtitles { box-sizing: border-box; max-width: 100%; width: max-content; opacity: 0;
-      text-align: center; padding: 14px 24px; border-radius: 18px;
-      background: rgba(0, 0, 0, .58); overflow-wrap: anywhere;
-      box-shadow: 0 3px 12px rgba(0,0,0,.18); transition: opacity .18s ease; }
+  #subtitles { box-sizing: border-box; width: fit-content; max-width: 100%; opacity: 0;
+    padding: 15px 28px 17px; text-align: center; overflow-wrap: anywhere;
+    background: rgba(0, 0, 0, .66); border-radius: 18px;
+    box-shadow: 0 4px 20px rgba(0,0,0,.25); transition: opacity .2s ease; }
   #subtitles.visible { opacity: 1; }
-  #translated { font-size: var(--font-size); font-weight: 800;
-      line-height: var(--line-height); text-shadow: 0 2px 5px rgba(0,0,0,.8); }
-  #original { display: none; font-size: calc(var(--font-size) * .52);
-      font-weight: 500; opacity: .9; margin-top: 8px; line-height: 1.25; }
-  #subtitles.bilingual #original { display: block; }
+  #original { display: block; color: var(--tr-color); font-family: var(--tr-family);
+    font-size: var(--tr-size); font-weight: 600; line-height: 1.23;
+    margin-bottom: 8px; text-shadow: 0 2px 5px #000; }
+  #translated { display: block; color: var(--en-color); font-family: var(--en-family);
+    font-size: var(--en-size); font-weight: 800; line-height: 1.18;
+    text-shadow: 0 2px 6px #000; }
+  #subtitles.english-only #original { display: none; }
   #subtitles.no-box { padding: 6px 12px; background: transparent; box-shadow: none; }
-  #status { position: absolute; left: 16px; top: 12px; font: 14px monospace;
-      color: white; background: rgba(0,0,0,.6); padding: 4px 8px; display: none; }
+  #status { position: absolute; top: 12px; left: 16px; display: none;
+    font: 14px Consolas, monospace; color: white; padding: 4px 8px;
+    background: rgba(0,0,0,.65); }
 </style>
 </head>
 <body>
-<div id="stage" aria-live="polite">
+<div id="stage" aria-live="polite" aria-atomic="true">
   <div id="subtitles">
-    <div id="translated"></div>
     <div id="original" lang="tr"></div>
+    <div id="translated" lang="en"></div>
   </div>
 </div>
 <div id="status"></div>
@@ -45,47 +54,142 @@
   const english = document.getElementById('translated');
   const turkish = document.getElementById('original');
   const status = document.getElementById('status');
-  const clamp = (v, lo, hi) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo;
-  const size = clamp(Number(params.get('size') || 54), 18, 120);
-  const duration = clamp(Number(params.get('duration') || 6), 1, 30) * 1000;
-  const pos = params.get('position');
-  stage.classList.add(['top', 'center'].includes(pos) ? pos : 'bottom');
-  if (params.get('original') === '1') subtitles.classList.add('bilingual');
+
+  const clamp = (value, low, high) => Number.isFinite(value) ? Math.max(low, Math.min(high, value)) : low;
+  const num = (key, fallback, low, high) => {
+    const text = params.get(key);
+    return clamp(text === null || text === '' ? fallback : Number(text), low, high);
+  };
+  // duration is now MINIMUM visibility, not a fixed timeout. Longer captions stay longer.
+  const minMs = num('duration', 6, 2, 25) * 1000;
+  const maxMs = Math.max(minMs, num('maxduration', 18, 2, 45) * 1000);
+  const wordsPerSecond = num('wps', 2.3, 0.8, 6);
+  const maxPending = Math.round(num('pending', 2, 0, 6));
+  const maxPendingAgeMs = num('maxwait', 16, 2, 60) * 1000;
+  const bilingual = params.get('original') !== '0';
+  if (!bilingual) subtitles.classList.add('english-only');
   if (params.get('box') === '0') subtitles.classList.add('no-box');
-  document.documentElement.style.setProperty('--font-size', size + 'px');
+  const position = params.get('position');
+  stage.classList.add(['top', 'center'].includes(position) ? position : 'bottom');
+
+  // Whitelist font families: URL parameters never become arbitrary CSS.
+  const fonts = {
+    heavy: '"Arial Black", "Segoe UI", Arial, sans-serif',
+    sans: '"Segoe UI", Arial, Helvetica, sans-serif',
+    serif: 'Georgia, "Times New Roman", serif',
+    rounded: '"Trebuchet MS", "Segoe UI", sans-serif',
+    mono: 'Consolas, "Courier New", monospace'
+  };
+  const color = (key, fallback) => {
+    const candidate = params.get(key);
+    return candidate && /^#[0-9a-fA-F]{6}$/.test(candidate) ? candidate : fallback;
+  };
+  const root = document.documentElement.style;
+  root.setProperty('--en-size', num('en_size', num('size', 56, 18, 120), 18, 120) + 'px');
+  root.setProperty('--tr-size', num('tr_size', 34, 14, 90) + 'px');
+  root.setProperty('--en-color', color('en_color', '#ffffff'));
+  root.setProperty('--tr-color', color('tr_color', '#ffd166'));
+  root.setProperty('--en-family', fonts[params.get('en_font')] || fonts.heavy);
+  root.setProperty('--tr-family', fonts[params.get('tr_font')] || fonts.serif);
+
   const debug = params.get('debug') === '1';
   if (debug) status.style.display = 'block';
-  const setStatus = s => { if (debug) status.textContent = s; };
-  let dismissTimer = null;
-  const hide = () => {
+  const setStatus = text => { if (debug) status.textContent = text; };
+
+  const wordCount = text => (String(text || '').trim().match(/\S+/gu) || []).length;
+  function readingMs(record) {
+    // Readable duration considers both languages; longer captions cannot disappear
+    // as quickly as short ones. Reading time is bounded for live-stream freshness.
+    const wordTotal = bilingual
+      ? Math.max(wordCount(record.original), wordCount(record.translated))
+      : wordCount(record.translated);
+    return Math.min(maxMs, Math.max(minMs, (2 + wordTotal / wordsPerSecond) * 1000));
+  }
+
+  let active = null;
+  let showTimer = null;
+  let clearTimer = null;
+  const waiting = [];
+  const seen = new Set();
+  const seenOrder = [];
+
+  function remember(record) {
+    const key = String(record.utc || '') + ':' + String(record.sequence ?? '') + ':' +
+      String(record.translated || '');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    seenOrder.push(key);
+    if (seenOrder.length > 64) seen.delete(seenOrder.shift());
+    return true;
+  }
+
+  function hide() {
+    active = null;
     subtitles.classList.remove('visible');
-    // Erase old text after fade-out so a restored OBS source cannot flash it.
-    window.setTimeout(() => {
-      if (!subtitles.classList.contains('visible')) {
+    window.clearTimeout(clearTimer);
+    clearTimer = window.setTimeout(() => {
+      if (!active) {
         english.textContent = '';
         turkish.textContent = '';
       }
-    }, 220);
-  };
-  const display = payload => {
-    window.clearTimeout(dismissTimer);
-    const record = payload && payload.record;
-    const ageMs = Math.max(0, Number(payload && payload.age_ms) || 0);
-    const remaining = duration - ageMs;
-    if (!record || !record.translated || remaining <= 0) { hide(); return; }
-    // Never interpolate transcribed speech into HTML.
-    english.textContent = String(record.translated);
-    turkish.textContent = String(record.original || '');
+    }, 230);
+    setStatus('Connected — waiting for speech');
+  }
+
+  function show(item) {
+    window.clearTimeout(showTimer);
+    window.clearTimeout(clearTimer);
+    const elapsed = item.ageMs;
+    const remaining = Math.max(0, readingMs(item.record) - elapsed);
+    if (remaining <= 0) return next();
+    active = item;
+    // Use textContent to ensure arbitrary transcribed audio is never parsed as HTML.
+    english.textContent = String(item.record.translated);
+    turkish.textContent = String(item.record.original || '');
     subtitles.classList.add('visible');
-    dismissTimer = window.setTimeout(hide, remaining);
-  };
+    showTimer = window.setTimeout(next, remaining);
+    setStatus('Connected — showing subtitle; pending ' + waiting.length);
+  }
+
+  function next() {
+    window.clearTimeout(showTimer);
+    active = null;
+    while (waiting.length) {
+      const item = waiting.shift();
+      // Don't show lines that have become old while waiting behind a long caption.
+      const elapsed = Date.now() - item.arrivedAt;
+      if (elapsed > maxPendingAgeMs) continue;
+      show(item);
+      return;
+    }
+    hide();
+  }
+
+  function accept(payload, fromSync) {
+    const record = payload && payload.record;
+    if (!record || typeof record.translated !== 'string' || !record.translated.trim()) return;
+    if (!remember(record)) return;
+    const ageMs = Math.max(0, Number(payload.age_ms) || 0);
+    if (ageMs >= readingMs(record)) return; // expired reconnect replay
+    const item = { record, ageMs, arrivedAt: Date.now() };
+    if (!active) {
+      show(item);
+    } else if (!fromSync && maxPending) {
+      waiting.push(item);
+      // Keep the line the viewer is currently reading; drop oldest WAITING ones
+      // rather than creating an ever-growing subtitle delay.
+      while (waiting.length > maxPending) waiting.shift();
+      setStatus('Connected — showing subtitle; pending ' + waiting.length);
+    }
+  }
+
   const events = new EventSource('/events');
   events.addEventListener('open', () => setStatus('Connected'));
-  events.addEventListener('sync', e => {
-    try { display(JSON.parse(e.data)); } catch (err) { setStatus('Invalid sync event'); }
+  events.addEventListener('sync', event => {
+    try { accept(JSON.parse(event.data), true); } catch (_) { setStatus('Invalid sync event'); }
   });
-  events.addEventListener('subtitle', e => {
-    try { display(JSON.parse(e.data)); } catch (err) { setStatus('Invalid subtitle event'); }
+  events.addEventListener('subtitle', event => {
+    try { accept(JSON.parse(event.data), false); } catch (_) { setStatus('Invalid subtitle event'); }
   });
   events.onerror = () => setStatus('Reconnecting to local subtitle server ...');
 })();

@@ -1,0 +1,24 @@
+StreamTranslation v3.1 — Reliability patch for v3.0 host
+
+Modified/new files:
+  streamtranslation/main.py
+  streamtranslation/audio.py
+  streamtranslation/backpressure.py (new)
+  streamtranslation/inference.py (new)
+  tests/test_backpressure.py (new)
+  README.md
+
+No change to: translator, Whisper model ID, OBS overlay, network protocol,
+client code, Python dependencies, Hugging Face cache or CUDA setup.
+
+Install: Stop the host, back up the working folder, copy these updated files
+onto the existing host folder and keep the original .venv.
+
+Windows CMD:
+  .venv\Scripts\activate.bat
+  python -m unittest discover -s tests -v
+  python -m streamtranslation.host --bind YOUR_HOST_TAILSCALE_IP
+
+Default queue policy: 2 pending utterances; drop oldest pending on overload;
+ignore queued utterances older than 6 seconds. 45-second inference watchdog.
+See README.md for CLI tuning.

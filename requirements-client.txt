@@ -1,0 +1,2 @@
+# Lightweight remote client only; no AI/CUDA/microphone packages needed in Phase 3.1.
+websockets>=15,<18

@@ -2,5 +2,7 @@
 __pycache__/
 .pytest_cache/
 output/
-*.py[cod]
 output_demo/
+output_remote/
+test_remote_output/
+*.py[cod]

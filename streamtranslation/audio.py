@@ -22,10 +22,22 @@ class Microphone:
         if status:
             self.input_status = str(status)
         # Never block the PortAudio real-time audio callback with AI inference.
+        frame = indata[:, 0].copy()
         try:
-            self.blocks.put_nowait(indata[:, 0].copy())
+            self.blocks.put_nowait(frame)
         except queue.Full:
-            self.dropped_blocks += 1
+            # Old buffered audio is already obsolete for live subtitles.
+            # Replace it with the newest frame, without blocking PortAudio.
+            try:
+                self.blocks.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                self.dropped_blocks += 1
+            try:
+                self.blocks.put_nowait(frame)
+            except queue.Full:
+                self.dropped_blocks += 1
 
     def stream(self):
         try:

@@ -1,1 +1,1 @@
-"""StreamTranslation Phase 1: local speech recognition and translation."""
+"""StreamTranslation: Turkish speech to English subtitles, OBS and remote captions."""

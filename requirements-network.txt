@@ -1,0 +1,2 @@
+# Add only this package to an existing working Phase 2 host .venv.
+websockets>=15,<18
